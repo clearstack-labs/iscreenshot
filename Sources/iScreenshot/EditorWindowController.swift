@@ -24,12 +24,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let canvas: CanvasView
     private let scrollView = NSScrollView()
     private let colorWell = NSColorWell(style: .minimal)
-    /// True while the image exists only in this window.
-    private(set) var isUnsaved: Bool { didSet { window?.isDocumentEdited = isUnsaved } }
+    private let widthControl = NSSegmentedControl(labels: widths.map(\.name), trackingMode: .selectOne, target: nil, action: nil)
+    private let shadowBox = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
+    private var isUnsaved: Bool { didSet { window?.isDocumentEdited = isUnsaved } }
+    /// True while the image exists only in this window. Finishes open text first, so that counts too.
+    var hasUnsavedWork: Bool {
+        canvas.commitText()
+        return isUnsaved
+    }
     var onClose: (EditorWindowController) -> Void = { _ in }
 
-    init(_ screenshot: Screenshot, title: String, isUnsaved: Bool) {
-        canvas = CanvasView(screenshot)
+    init(_ screenshot: Screenshot, title: String, isUnsaved: Bool, preferences: UserDefaults = .standard) {
+        canvas = CanvasView(screenshot, preferences: preferences)
         self.isUnsaved = isUnsaved
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
         let imageSize = NSSize(width: screenshot.fullRect.width / screenshot.scale,
@@ -63,6 +69,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         window.center()
         zoomToFit(nil)
         canvas.onChange = { [weak self] in self?.isUnsaved = true }
+        canvas.onStyleChange = { [weak self] in self?.showStyle() }
+        showStyle()
         window.initialFirstResponder = canvas
     }
 
@@ -76,25 +84,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         tools.selectedSegment = Self.tools.firstIndex { $0.tool == canvas.tool }!
         tools.setAccessibilityLabel("Tool")
 
-        colorWell.color = canvas.currentColor
         colorWell.target = self
         colorWell.action = #selector(pickColor(_:))
         colorWell.toolTip = "Color"
         colorWell.setAccessibilityLabel("Color")
 
-        let widths = NSSegmentedControl(labels: Self.widths.map(\.name), trackingMode: .selectOne,
-                                        target: self, action: #selector(pickWidth(_:)))
-        widths.selectedSegment = 1
-        widths.setAccessibilityLabel("Thickness and text size")
+        widthControl.target = self
+        widthControl.action = #selector(pickWidth(_:))
+        widthControl.setAccessibilityLabel("Thickness and text size")
 
-        let shadow = NSButton(checkboxWithTitle: "Shadow", target: self, action: #selector(pickShadow(_:)))
-        shadow.state = canvas.hasShadow ? .on : .off
-        shadow.toolTip = "Shadow behind arrows, shapes, text and steps"
+        shadowBox.target = self
+        shadowBox.action = #selector(pickShadow(_:))
+        shadowBox.toolTip = "Shadow behind arrows, shapes, text and steps"
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [
-            tools, colorWell, widths, shadow, spacer,
+            tools, colorWell, widthControl, shadowBox, spacer,
             NSButton(title: "Copy", target: self, action: #selector(copy(_:))),
             NSButton(title: "Save…", target: self, action: #selector(saveDocument(_:))),
         ])
@@ -103,18 +109,26 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         return bar
     }
 
-    @objc private func pickTool(_ sender: NSSegmentedControl) {
-        canvas.tool = Self.tools[sender.selectedSegment].tool
-        colorWell.color = canvas.currentColor
+    /// Makes the toolbar match the open text, the selected marking or the active tool.
+    private func showStyle() {
+        let style = canvas.styleSource
+        if colorWell.color != style.color { colorWell.color = style.color }
+        colorWell.isEnabled = style.tool.usesColor
+        widthControl.selectedSegment = Self.widths.firstIndex { $0.points * canvas.screenshot.scale == style.width } ?? -1
+        widthControl.isEnabled = style.tool.usesWidth
+        shadowBox.state = style.hasShadow ? .on : .off
+        shadowBox.isEnabled = style.tool.usesShadow
     }
 
-    @objc private func pickColor(_ sender: NSColorWell) { canvas.currentColor = sender.color }
+    @objc private func pickTool(_ sender: NSSegmentedControl) { canvas.tool = Self.tools[sender.selectedSegment].tool }
+
+    @objc private func pickColor(_ sender: NSColorWell) { canvas.setStyle(.color(sender.color)) }
 
     @objc private func pickWidth(_ sender: NSSegmentedControl) {
-        canvas.setWidth(points: Self.widths[sender.selectedSegment].points)
+        canvas.setStyle(.width(Self.widths[sender.selectedSegment].points * canvas.screenshot.scale))
     }
 
-    @objc private func pickShadow(_ sender: NSButton) { canvas.setShadow(sender.state == .on) }
+    @objc private func pickShadow(_ sender: NSButton) { canvas.setStyle(.shadow(sender.state == .on)) }
 
     // MARK: Zoom
 
@@ -133,9 +147,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Copy, save, close
 
     @objc func copy(_ sender: Any?) {
-        canvas.commitText()
-        guard let png = canvas.screenshot.export(canvas.markup, as: .png),
-              let tiff = canvas.screenshot.export(canvas.markup, as: .tiff) else { return showExportFailure() }
+        let markup = canvas.finishedMarkup()
+        guard let png = canvas.screenshot.export(markup, as: .png),
+              let tiff = canvas.screenshot.export(markup, as: .tiff) else { return showExportFailure() }
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         item.setData(tiff, forType: .tiff)
@@ -147,7 +161,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     private func save(thenClose: Bool) {
         guard let window else { return }
-        canvas.commitText()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.showsContentTypes = true
@@ -155,7 +168,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         panel.beginSheetModal(for: window) { [self] response in
             guard response == .OK, let url = panel.url else { return }
             let type = UTType(filenameExtension: url.pathExtension) == .jpeg ? UTType.jpeg : .png
-            guard let data = canvas.screenshot.export(canvas.markup, as: type) else { return showExportFailure() }
+            guard let data = canvas.screenshot.export(canvas.finishedMarkup(), as: type) else { return showExportFailure() }
             do {
                 try data.write(to: url, options: .atomic)
                 isUnsaved = false
@@ -174,8 +187,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        canvas.commitText()
-        guard isUnsaved else { return true }
+        guard hasUnsavedWork else { return true }
         let alert = NSAlert()
         alert.messageText = "Save this screenshot before closing?"
         alert.informativeText = "It has not been copied or saved since the last change."

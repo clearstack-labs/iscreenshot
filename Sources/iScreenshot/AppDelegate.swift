@@ -137,46 +137,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func capture(_ arguments: [String]) {
         guard !isCapturing else { return }
         guard CGPreflightScreenCaptureAccess() else { return askForPermission() }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
-        let clipboardBefore = NSPasteboard.general.changeCount
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = arguments + ["-t", "png", file.path]
-        let errors = Pipe()
-        process.standardError = errors
-        process.terminationHandler = { _ in
-            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            DispatchQueue.main.async { [self] in
-                isCapturing = false
-                finishCapture(file, clipboardBefore: clipboardBefore, message: message)
+        isCapturing = true
+        Task {
+            let outcome = await ScreenCapture.run(arguments)
+            isCapturing = false
+            switch outcome {
+            case .image(let screenshot):
+                let formatter = DateFormatter()
+                formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+                openEditor(screenshot, title: "Screenshot \(formatter.string(from: Date()))", isUnsaved: true)
+            case .failed(let message):
+                show("The screen could not be captured", message)
+            case .canceled:
+                break
             }
         }
-        do {
-            try process.run()
-            isCapturing = true
-        } catch {
-            show("The screen could not be captured", error.localizedDescription)
-        }
-    }
-
-    private func finishCapture(_ file: URL, clipboardBefore: Int, message: String) {
-        var data = try? Data(contentsOf: file)
-        try? FileManager.default.removeItem(at: file)
-        // screencapture uses the clipboard instead of the file if Ctrl, part of our hotkey, is still held down.
-        let clipboard = NSPasteboard.general
-        if data == nil, clipboard.changeCount != clipboardBefore {
-            data = clipboard.data(forType: .png) ?? clipboard.data(forType: .tiff)
-        }
-        guard let data else {
-            if !message.isEmpty { show("The screen could not be captured", message) }
-            return // Esc
-        }
-        guard let screenshot = Screenshot(data: data) else {
-            return show("The screen could not be captured", "The captured image could not be read.")
-        }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        openEditor(screenshot, title: "Screenshot \(formatter.string(from: Date()))", isUnsaved: true)
     }
 
     private func askForPermission() {
@@ -223,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard editors.contains(where: \.isUnsaved) else { return .terminateNow }
+        guard editors.contains(where: \.hasUnsavedWork) else { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Quit and lose unsaved screenshots?"

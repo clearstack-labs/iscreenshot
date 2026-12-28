@@ -5,9 +5,6 @@ import UniformTypeIdentifiers
 
 enum Tool: Int, CaseIterable {
     case select, arrow, rectangle, ellipse, text, highlight, step, blur, crop
-
-    /// Highlighter and blur lie flat on the image.
-    var canCastShadow: Bool { [.arrow, .rectangle, .ellipse, .text, .step].contains(self) }
 }
 
 /// One marking. All geometry is in image pixels, origin top-left.
@@ -62,6 +59,12 @@ struct Annotation: Equatable {
     mutating func move(dx: CGFloat, dy: CGFloat) {
         start.x += dx; start.y += dy
         end.x += dx; end.y += dy
+    }
+
+    /// A flat outline still shows as a line, but a flat highlight or blur shows nothing.
+    func isSmaller(than size: CGFloat) -> Bool {
+        let box = bounds
+        return (tool == .highlight || tool == .blur ? min(box.width, box.height) : max(box.width, box.height)) < size
     }
 
     func isHit(_ point: CGPoint, slop: CGFloat) -> Bool {
@@ -136,7 +139,7 @@ final class Screenshot {
         drawImage(image, in: fullRect, context)
         for (index, annotation) in markup.annotations.enumerated() where index != hidden {
             context.saveGState()
-            if annotation.hasShadow, annotation.tool.canCastShadow {
+            if annotation.hasShadow, annotation.tool.usesShadow {
                 // Shadows ignore the current zoom, so convert to keep screen and export alike.
                 let toBase = context.ctm
                 context.setShadow(offset: CGSize(width: 0, height: 1.5 * scale).applying(toBase),

@@ -2,11 +2,19 @@ import AppKit
 import Testing
 @testable import iScreenshot
 
+/// Starts empty and writes nothing to disk, so tests never touch the real preferences.
+final class MemoryPreferences: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+}
+
 /// Drives the real editor window with synthetic mouse events.
 @MainActor
 struct EditorTests {
     let editor: EditorWindowController
     let canvas: CanvasView
+    let preferences = MemoryPreferences(suiteName: nil)!
 
     init() {
         _ = NSApplication.shared
@@ -17,32 +25,106 @@ struct EditorTests {
         context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
         context.setFillColor(CGColor(srgbRed: 0, green: 0.3, blue: 0.6, alpha: 1))
         for row in 0..<12 { context.fill(CGRect(x: 40, y: 30 + row * 48, width: 300 + row * 30, height: 14)) }
-        editor = EditorWindowController(Screenshot(image: context.makeImage()!, scale: 2), title: "Test", isUnsaved: false)
+        editor = EditorWindowController(Screenshot(image: context.makeImage()!, scale: 2), title: "Test", isUnsaved: false,
+                                        preferences: preferences)
         let scroll = editor.window!.contentView!.subviews.compactMap { $0 as? NSScrollView }.first!
         canvas = scroll.documentView as! CanvasView
     }
 
+    func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil), modifierFlags: [],
+                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editor.window!.windowNumber,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
     func drag(_ tool: Tool, _ from: CGPoint, _ to: CGPoint) {
         if canvas.tool != tool { canvas.tool = tool }
-        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                               windowNumber: editor.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
         canvas.mouseDown(with: event(.leftMouseDown, from))
         if from != to { canvas.mouseDragged(with: event(.leftMouseDragged, to)) }
         canvas.mouseUp(with: event(.leftMouseUp, to))
     }
 
-    func type(_ text: String) {
-        let view = canvas.subviews.compactMap { $0 as? NSTextView }.first
-        view?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        canvas.commitText()
+    func click(_ tool: Tool, _ point: CGPoint) { drag(tool, point, point) }
+
+    var textBox: NSTextView? { canvas.subviews.compactMap { $0 as? NSTextView }.first }
+
+    func type(_ text: String, finish: Bool = true) {
+        textBox?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        if finish { canvas.commitText() }
     }
+
+    func control<T: NSControl>(_ type: T.Type, _ label: String) -> T {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        return all(editor.window!.contentView!).compactMap { $0 as? T }
+            .first { $0.accessibilityLabel() == label || ($0 as? NSButton)?.title == label }!
+    }
+
+    // MARK: Text that is still being typed
+
+    @Test func openTextCountsAsUnsavedAndIsExported() {
+        click(.text, CGPoint(x: 100, y: 100))
+        type("Hello", finish: false)
+        #expect(editor.hasUnsavedWork)
+        click(.text, CGPoint(x: 100, y: 400))
+        type("World", finish: false)
+        #expect(canvas.finishedMarkup().annotations.map(\.text) == ["Hello", "World"])
+    }
+
+    @Test func clickingAwayOnlyFinishesTextAndIsOneUndoStep() {
+        click(.text, CGPoint(x: 100, y: 100))
+        type("Hello", finish: false)
+        click(.text, CGPoint(x: 500, y: 450))
+        #expect(canvas.markup.annotations.map(\.text) == ["Hello"] && textBox == nil)
+        let undo = NSMenuItem(title: "", action: #selector(CanvasView.undo(_:)), keyEquivalent: "")
+        canvas.undo(nil)
+        #expect(canvas.markup.annotations.isEmpty && !canvas.validateMenuItem(undo))
+    }
+
+    /// A live window moves focus to the canvas, ending the text box, before it delivers the click.
+    @Test func clickingAwayWorksWhenFocusMovesFirst() {
+        click(.text, CGPoint(x: 100, y: 100))
+        type("Hello", finish: false)
+        let click = event(.leftMouseDown, CGPoint(x: 500, y: 450))
+        canvas.currentEvent = { click }
+        editor.window!.makeFirstResponder(canvas)
+        canvas.mouseDown(with: click)
+        #expect(canvas.markup.annotations.map(\.text) == ["Hello"] && textBox == nil)
+    }
+
+    @Test func styleGoesToTheTextBeingEdited() {
+        click(.text, CGPoint(x: 100, y: 100)); type("AAAA")
+        click(.text, CGPoint(x: 100, y: 400)); type("BBBB")
+        click(.text, CGPoint(x: 110, y: 115))
+        canvas.setStyle(.width(16))
+        canvas.setStyle(.shadow(false))
+        let result = canvas.finishedMarkup().annotations
+        #expect(result.map(\.text) == ["AAAA", "BBBB"])
+        #expect(result.map(\.width) == [16, 8] && result.map(\.hasShadow) == [false, true])
+    }
+
+    // MARK: Toolbar
+
+    @Test func toolbarFollowsTheSelection() {
+        let shadow = control(NSButton.self, "Shadow"), color = control(NSColorWell.self, "Color")
+        let width = control(NSSegmentedControl.self, "Thickness and text size")
+        drag(.arrow, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 100))
+        canvas.setStyle(.shadow(false)); canvas.setStyle(.width(16)); canvas.setStyle(.color(.systemGreen))
+        drag(.arrow, CGPoint(x: 100, y: 300), CGPoint(x: 300, y: 300))
+        canvas.setStyle(.shadow(true)); canvas.setStyle(.width(4)); canvas.setStyle(.color(.systemBlue))
+        click(.select, CGPoint(x: 200, y: 100))
+        #expect(shadow.state == .off && width.selectedSegment == 2 && color.color == .systemGreen)
+        click(.select, CGPoint(x: 200, y: 300))
+        #expect(shadow.state == .on && width.selectedSegment == 0 && color.color == .systemBlue)
+        drag(.blur, CGPoint(x: 500, y: 300), CGPoint(x: 600, y: 400))
+        #expect(!shadow.isEnabled && !width.isEnabled && !color.isEnabled)
+    }
+
+    // MARK: Drawing
 
     @Test func drawMoveResizeDeleteUndoRedo() {
         drag(.rectangle, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
         #expect(canvas.markup.annotations.first?.bounds == CGRect(x: 100, y: 100, width: 200, height: 100))
-        #expect(editor.isUnsaved)
+        #expect(editor.hasUnsavedWork)
         drag(.rectangle, CGPoint(x: 300, y: 200), CGPoint(x: 400, y: 260)) // grabs the corner handle
         #expect(canvas.markup.annotations.map(\.bounds) == [CGRect(x: 100, y: 100, width: 300, height: 160)])
         drag(.select, CGPoint(x: 200, y: 100), CGPoint(x: 210, y: 120))
@@ -57,15 +139,12 @@ struct EditorTests {
 
     @Test func plainClickLeavesNothing() {
         drag(.arrow, CGPoint(x: 100, y: 100), CGPoint(x: 100, y: 100))
-        #expect(canvas.markup.annotations.isEmpty && !editor.isUnsaved)
+        #expect(canvas.markup.annotations.isEmpty && !editor.hasUnsavedWork)
     }
 
     @Test func shadowAppliesToSelectionAndNewMarkingsAndCanBeUndone() {
-        let saved = UserDefaults.standard.object(forKey: "markingShadow")
-        defer { UserDefaults.standard.set(saved, forKey: "markingShadow") }
-        #expect(canvas.hasShadow)
         drag(.arrow, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
-        canvas.setShadow(false)
+        canvas.setStyle(.shadow(false))
         drag(.ellipse, CGPoint(x: 400, y: 300), CGPoint(x: 500, y: 400))
         #expect(canvas.markup.annotations.map(\.hasShadow) == [false, false])
         canvas.undo(nil); canvas.undo(nil)
