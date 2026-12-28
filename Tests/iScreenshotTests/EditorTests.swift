@@ -70,6 +70,25 @@ struct EditorTests {
         #expect(canvas.finishedMarkup().annotations.map(\.text) == ["Hello", "World"])
     }
 
+    @Test func copyButtonShowsCopiedUntilTheNextChange() {
+        editor.pasteboard = .withUniqueName()
+        defer { editor.pasteboard.releaseGlobally() }
+        let button = control(NSButton.self, "Copy")
+        button.performClick(nil)
+        #expect(button.title == "Copied ✓")
+        drag(.arrow, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        #expect(button.title == "Copy")
+        button.performClick(nil)
+        click(.text, CGPoint(x: 100, y: 300))
+        #expect(button.title == "Copied ✓")
+        type("Hi", finish: false)
+        #expect(button.title == "Copy")
+        button.performClick(nil) // finishes the text first, which must not reset the title
+        #expect(button.title == "Copied ✓")
+        let bar = button.superview!
+        #expect(bar.fittingSize.width <= editor.window!.contentMinSize.width)
+    }
+
     @Test func clickingAwayOnlyFinishesTextAndIsOneUndoStep() {
         click(.text, CGPoint(x: 100, y: 100))
         type("Hello", finish: false)

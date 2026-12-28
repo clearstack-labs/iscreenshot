@@ -4,6 +4,8 @@ import AppKit
 final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     let screenshot: Screenshot
     var onChange: () -> Void = {}
+    /// Text was typed that is not part of the markup yet.
+    var onTyping: () -> Void = {}
     /// The style to show in the toolbar may have changed.
     var onStyleChange: () -> Void = {}
 
@@ -278,6 +280,8 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         needsDisplay = true
         onStyleChange()
     }
+
+    func textDidChange(_ notification: Notification) { onTyping() }
 
     func textDidEndEditing(_ notification: Notification) {
         guard textEdit != nil else { return }

@@ -26,6 +26,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let colorWell = NSColorWell(style: .minimal)
     private let widthControl = NSSegmentedControl(labels: widths.map(\.name), trackingMode: .selectOne, target: nil, action: nil)
     private let shadowBox = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
+    private let copyButton = NSButton(title: "Copy", target: nil, action: #selector(copy(_:)))
+    var pasteboard = NSPasteboard.general // replaced in tests
     private var isUnsaved: Bool { didSet { window?.isDocumentEdited = isUnsaved } }
     /// True while the image exists only in this window. Finishes open text first, so that counts too.
     var hasUnsavedWork: Bool {
@@ -68,7 +70,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         window.layoutIfNeeded()
         window.center()
         zoomToFit(nil)
-        canvas.onChange = { [weak self] in self?.isUnsaved = true }
+        canvas.onChange = { [weak self] in
+            self?.isUnsaved = true
+            self?.copyButton.title = "Copy"
+        }
+        canvas.onTyping = { [weak self] in self?.copyButton.title = "Copy" }
         canvas.onStyleChange = { [weak self] in self?.showStyle() }
         showStyle()
         window.initialFirstResponder = canvas
@@ -97,11 +103,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         shadowBox.action = #selector(pickShadow(_:))
         shadowBox.toolTip = "Shadow behind arrows, shapes, text and steps"
 
+        copyButton.target = self
+
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [
             tools, colorWell, widthControl, shadowBox, spacer,
-            NSButton(title: "Copy", target: self, action: #selector(copy(_:))),
+            copyButton,
             NSButton(title: "Save…", target: self, action: #selector(saveDocument(_:))),
         ])
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
@@ -148,9 +156,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func copy(_ sender: Any?) {
         guard let png = canvas.screenshot.export(canvas.finishedMarkup(), as: .png) else { return showExportFailure() }
-        NSPasteboard.general.clearContents()
+        pasteboard.clearContents()
         // macOS converts this to TIFF for apps that ask for it.
-        if NSPasteboard.general.setData(png, forType: .png) { isUnsaved = false } else { showExportFailure() }
+        guard pasteboard.setData(png, forType: .png) else { return showExportFailure() }
+        isUnsaved = false
+        // Stays clickable: another app may have replaced the clipboard since.
+        copyButton.title = "Copied ✓"
     }
 
     @objc func saveDocument(_ sender: Any?) { save(thenClose: false) }
