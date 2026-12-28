@@ -26,7 +26,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let colorWell = NSColorWell(style: .minimal)
     private let widthControl = NSSegmentedControl(labels: widths.map(\.name), trackingMode: .selectOne, target: nil, action: nil)
     private let shadowBox = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
-    private let copyButton = NSButton(title: "Copy", target: nil, action: #selector(copy(_:)))
+    private let copyButton = NSButton(title: "", target: nil, action: #selector(copy(_:)))
     var pasteboard = NSPasteboard.general // replaced in tests
     private var isUnsaved: Bool { didSet { window?.isDocumentEdited = isUnsaved } }
     /// True while the image exists only in this window. Finishes open text first, so that counts too.
@@ -36,10 +36,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
     var onClose: (EditorWindowController) -> Void = { _ in }
 
-    init(_ screenshot: Screenshot, title: String, isUnsaved: Bool, preferences: UserDefaults = .standard) {
+    /// Opens beside `mouse`, on the same display, or centered without it.
+    init(_ screenshot: Screenshot, title: String, isUnsaved: Bool, near mouse: NSPoint? = nil,
+         preferences: UserDefaults = .standard) {
         canvas = CanvasView(screenshot, preferences: preferences)
         self.isUnsaved = isUnsaved
-        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
+        let screen = mouse.flatMap { mouse in NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let imageSize = NSSize(width: screenshot.fullRect.width / screenshot.scale,
                                height: screenshot.fullRect.height / screenshot.scale)
         let size = NSSize(width: min(max(imageSize.width + 40, 780), visible.width * 0.9),
@@ -68,19 +71,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         stack.alignment = .width
         window.contentView = stack
         window.layoutIfNeeded()
-        window.center()
+        if let mouse {
+            window.setFrameOrigin(Self.origin(for: window.frame.size, near: mouse, in: visible))
+        } else {
+            window.center()
+        }
         zoomToFit(nil)
         canvas.onChange = { [weak self] in
             self?.isUnsaved = true
-            self?.copyButton.title = "Copy"
+            self?.showCopied(false)
         }
-        canvas.onTyping = { [weak self] in self?.copyButton.title = "Copy" }
+        canvas.onTyping = { [weak self] in self?.showCopied(false) }
         canvas.onStyleChange = { [weak self] in self?.showStyle() }
         showStyle()
         window.initialFirstResponder = canvas
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Puts the window's top left corner just below and right of the mouse, moved as needed to stay inside `visible`.
+    static func origin(for size: NSSize, near mouse: NSPoint, in visible: NSRect) -> NSPoint {
+        NSPoint(x: max(visible.minX, min(mouse.x + 20, visible.maxX - size.width)),
+                y: min(visible.maxY - size.height, max(mouse.y - 20 - size.height, visible.minY)))
+    }
 
     private func makeToolbar() -> NSView {
         let tools = NSSegmentedControl(
@@ -104,17 +117,31 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         shadowBox.toolTip = "Shadow behind arrows, shapes, text and steps"
 
         copyButton.target = self
+        copyButton.imagePosition = .imageOnly
+        showCopied(false)
+
+        let saveButton = NSButton(image: NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)!,
+                                  target: self, action: #selector(saveDocument(_:)))
+        saveButton.toolTip = "Save…"
+        saveButton.setAccessibilityLabel("Save…")
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [
             tools, colorWell, widthControl, shadowBox, spacer,
-            copyButton,
-            NSButton(title: "Save…", target: self, action: #selector(saveDocument(_:))),
+            copyButton, saveButton,
         ])
+        for button in [copyButton, saveButton] { button.widthAnchor.constraint(equalToConstant: 40).isActive = true } // no shift when the icon changes
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         bar.setHuggingPriority(.required, for: .vertical)
         return bar
+    }
+
+    private func showCopied(_ isCopied: Bool) {
+        let label = isCopied ? "Copied" : "Copy"
+        copyButton.image = NSImage(systemSymbolName: isCopied ? "checkmark" : "doc.on.doc", accessibilityDescription: nil)
+        copyButton.toolTip = label
+        copyButton.setAccessibilityLabel(label)
     }
 
     /// Makes the toolbar match the open text, the selected marking or the active tool.
@@ -161,7 +188,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         guard pasteboard.setData(png, forType: .png) else { return showExportFailure() }
         isUnsaved = false
         // Stays clickable: another app may have replaced the clipboard since.
-        copyButton.title = "Copied ✓"
+        showCopied(true)
     }
 
     @objc func saveDocument(_ sender: Any?) { save(thenClose: false) }

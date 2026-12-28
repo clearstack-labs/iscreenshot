@@ -70,21 +70,31 @@ struct EditorTests {
         #expect(canvas.finishedMarkup().annotations.map(\.text) == ["Hello", "World"])
     }
 
+    @Test func windowOpensBesideTheMouseButStaysOnScreen() {
+        let size = NSSize(width: 800, height: 500), visible = NSRect(x: 1000, y: 50, width: 1600, height: 900)
+        func origin(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            EditorWindowController.origin(for: size, near: NSPoint(x: x, y: y), in: visible)
+        }
+        #expect(origin(1200, 800) == NSPoint(x: 1220, y: 280))
+        #expect(origin(2590, 60) == NSPoint(x: 1800, y: 50)) // bottom right corner
+        #expect(origin(900, 980) == NSPoint(x: 1000, y: 450)) // over the Dock and menu bar
+    }
+
     @Test func copyButtonShowsCopiedUntilTheNextChange() {
         editor.pasteboard = .withUniqueName()
         defer { editor.pasteboard.releaseGlobally() }
         let button = control(NSButton.self, "Copy")
         button.performClick(nil)
-        #expect(button.title == "Copied ✓")
+        #expect(button.accessibilityLabel() == "Copied")
         drag(.arrow, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
-        #expect(button.title == "Copy")
+        #expect(button.accessibilityLabel() == "Copy")
         button.performClick(nil)
         click(.text, CGPoint(x: 100, y: 300))
-        #expect(button.title == "Copied ✓")
+        #expect(button.accessibilityLabel() == "Copied")
         type("Hi", finish: false)
-        #expect(button.title == "Copy")
+        #expect(button.accessibilityLabel() == "Copy")
         button.performClick(nil) // finishes the text first, which must not reset the title
-        #expect(button.title == "Copied ✓")
+        #expect(button.accessibilityLabel() == "Copied")
         let bar = button.superview!
         #expect(bar.fittingSize.width <= editor.window!.contentMinSize.width)
     }

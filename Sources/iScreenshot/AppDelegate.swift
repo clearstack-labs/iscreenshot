@@ -145,7 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             case .image(let screenshot):
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-                openEditor(screenshot, title: "Screenshot \(formatter.string(from: Date()))", isUnsaved: true)
+                openEditor(screenshot, title: "Screenshot \(formatter.string(from: Date()))", isUnsaved: true,
+                           near: NSEvent.mouseLocation)
             case .failed(let message):
                 show("The screen could not be captured", message)
             case .canceled:
@@ -184,8 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    func openEditor(_ screenshot: Screenshot, title: String, isUnsaved: Bool) {
-        let editor = EditorWindowController(screenshot, title: title, isUnsaved: isUnsaved)
+    func openEditor(_ screenshot: Screenshot, title: String, isUnsaved: Bool, near mouse: NSPoint? = nil) {
+        let editor = EditorWindowController(screenshot, title: title, isUnsaved: isUnsaved, near: mouse)
         editor.onClose = { [weak self] closed in
             guard let self else { return }
             editors.removeAll { $0 === closed }
