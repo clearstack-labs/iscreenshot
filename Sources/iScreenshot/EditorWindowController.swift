@@ -147,14 +147,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Copy, save, close
 
     @objc func copy(_ sender: Any?) {
-        let markup = canvas.finishedMarkup()
-        guard let png = canvas.screenshot.export(markup, as: .png),
-              let tiff = canvas.screenshot.export(markup, as: .tiff) else { return showExportFailure() }
-        let item = NSPasteboardItem()
-        item.setData(png, forType: .png)
-        item.setData(tiff, forType: .tiff)
+        guard let png = canvas.screenshot.export(canvas.finishedMarkup(), as: .png) else { return showExportFailure() }
         NSPasteboard.general.clearContents()
-        if NSPasteboard.general.writeObjects([item]) { isUnsaved = false } else { showExportFailure() }
+        // macOS converts this to TIFF for apps that ask for it.
+        if NSPasteboard.general.setData(png, forType: .png) { isUnsaved = false } else { showExportFailure() }
     }
 
     @objc func saveDocument(_ sender: Any?) { save(thenClose: false) }

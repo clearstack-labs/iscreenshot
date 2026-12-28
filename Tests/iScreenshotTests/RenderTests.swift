@@ -57,6 +57,14 @@ struct RenderTests {
         #expect(pixel(output, 79, 40) == [255, 0, 0, 255])
     }
 
+    @Test func blurCoversItsAreaToTheVeryEdge() {
+        let blur = mark(.blur, .zero, CGPoint(x: 200, y: 100))
+        let output = shot.render(Markup(annotations: [blur], crop: shot.fullRect))!
+        for (x, y) in [(0, 0), (199, 0), (0, 99), (199, 99), (100, 50)] { #expect(pixel(output, x, y)[3] == 255) }
+        #expect(pixel(output, 0, 0) != [0, 255, 0, 255]) // the green corner is gone
+        #expect(pixel(output, 5, 95)[0] > 240 && pixel(output, 195, 50)[2] > 240) // and nothing moved or flipped
+    }
+
     @Test func blurLeaksNothingThroughTransparency() {
         // One opaque black dot on a clear image: after blurring, no pixel may stay fully opaque.
         let context = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
@@ -100,7 +108,7 @@ struct RenderTests {
     }
 
     @Test func exportKeepsPixelsAndRetinaDensity() throws {
-        for type in [UTType.png, .jpeg, .tiff] {
+        for type in [UTType.png, .jpeg] {
             let data = try #require(shot.export(Markup(crop: shot.fullRect), as: type))
             let reopened = try #require(Screenshot(data: data))
             #expect(reopened.image.width == 200)

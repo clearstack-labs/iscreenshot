@@ -115,17 +115,23 @@ final class Screenshot {
         self.init(image: image, scale: min(max(dpi / 72, 1), 3))
     }
 
+    /// The whole image, blurred at a quarter of the size: no visible difference, a sixteenth of the memory.
     /// Mosaic first, then blur, so neither the exact block averages nor fine detail survive.
-    private(set) lazy var blurred: CGImage? = {
-        let input = CIImage(cgImage: image)
+    private lazy var blurred: CGImage? = {
+        let size = CGSize(width: (image.width + 3) / 4, height: (image.height + 3) / 4)
+        guard let context = makeContext(size) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        guard let small = context.makeImage() else { return nil }
         let mosaic = CIFilter.pixellate()
-        mosaic.inputImage = input.clampedToExtent()
-        mosaic.scale = Float(12 * scale)
+        mosaic.inputImage = CIImage(cgImage: small).clampedToExtent()
+        mosaic.scale = Float(3 * scale)
         let blur = CIFilter.gaussianBlur()
         blur.inputImage = mosaic.outputImage
-        blur.radius = Float(6 * scale)
+        blur.radius = Float(1.5 * scale)
         guard let output = blur.outputImage else { return nil }
-        return CIContext().createCGImage(output, from: input.extent, format: .RGBA8, colorSpace: colorSpace)
+        return CIContext(options: [.cacheIntermediates: false])
+            .createCGImage(output, from: CGRect(origin: .zero, size: size), format: .RGBA8, colorSpace: colorSpace)
     }()
 
     private var colorSpace: CGColorSpace {
@@ -183,9 +189,11 @@ final class Screenshot {
             // Whole pixels and .copy: no original pixel may shine through a soft edge or a see-through area.
             let rect = item.bounds.integral.intersection(fullRect)
             guard !rect.isEmpty else { return }
-            if let patch = blurred?.cropping(to: rect) {
+            if let blurred {
+                context.clip(to: rect)
                 context.setBlendMode(.copy)
-                drawImage(patch, in: rect, context)
+                context.interpolationQuality = .high
+                drawImage(blurred, in: fullRect, context)
             } else {
                 context.setFillColor(.black)
                 context.fill(rect)
@@ -247,13 +255,13 @@ final class Screenshot {
             guard let flattened = context.makeImage() else { return nil }
             output = flattened
         }
-        let bitmap = NSBitmapImageRep(cgImage: output)
-        bitmap.size = NSSize(width: markup.crop.width / scale, height: markup.crop.height / scale)
-        switch type {
-        case .jpeg: return bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9])
-        case .tiff: return bitmap.tiffRepresentation
-        default: return bitmap.representation(using: .png, properties: [:])
-        }
+        let data = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, output, [
+            kCGImagePropertyDPIWidth: 72 * scale, kCGImagePropertyDPIHeight: 72 * scale,
+            kCGImageDestinationLossyCompressionQuality: 0.9,
+        ] as CFDictionary)
+        return CGImageDestinationFinalize(file) ? data as Data : nil
     }
 
     private func makeContext(_ size: CGSize) -> CGContext? {
