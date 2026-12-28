@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds and signs iScreenshot.app, installs it in /Applications and relaunches it.
+# Tests, builds and signs iScreenshot.app, installs it in /Applications and relaunches it.
 # A stable signing identity keeps the Screen Recording permission across rebuilds.
 set -eu
 cd "$(dirname "$0")"
+swift test
 swift build -c release
 app=build/iScreenshot.app
 rm -rf "$app"
