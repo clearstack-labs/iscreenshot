@@ -2,6 +2,8 @@
 
 A small macOS menu bar app: take a screenshot, mark it up, copy or save it.
 
+<img src="docs/screenshot.png" width="780" alt="The iScreenshot editor with an arrow, text, a rectangle, numbered steps, a highlight and a blurred API key">
+
 ## Use
 
 1. Press **Ctrl+Shift+C** and select an area, or press Space to pick a window. Full-screen capture is in the menu bar icon's menu.
