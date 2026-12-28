@@ -10,30 +10,30 @@ func draw(_ pixels: Int) -> Data {
     context.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024) // design size is 1024
 
     let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-    NSGradient(starting: NSColor(srgbRed: 0.10, green: 0.28, blue: 0.75, alpha: 1),
-               ending: NSColor(srgbRed: 0.22, green: 0.62, blue: 0.98, alpha: 1))!.draw(in: tile, angle: 90)
+    NSGradient(starting: NSColor(srgbRed: 0.91, green: 0.20, blue: 0.24, alpha: 1),
+               ending: NSColor(srgbRed: 1, green: 0.54, blue: 0.30, alpha: 1))!.draw(in: tile, angle: 90)
 
-    // Four corners of a selection.
+    // Three corners of a selection. The pointer takes the place of the fourth.
     context.setStrokeColor(.white)
-    context.setLineWidth(52)
+    context.setFillColor(.white)
+    context.setLineWidth(60)
     context.setLineCap(.round)
     context.setLineJoin(.round)
     let low: CGFloat = 270, high: CGFloat = 754, arm: CGFloat = 130
-    for (x, dx) in [(low, arm), (high, -arm)] {
-        for (y, dy) in [(low, arm), (high, -arm)] {
-            context.addLines(between: [CGPoint(x: x + dx, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy)])
-        }
+    for (x, y, dx, dy) in [(low, high, arm, -arm), (high, high, -arm, -arm), (low, low, arm, arm)] {
+        context.addLines(between: [CGPoint(x: x + dx, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy)])
     }
     context.strokePath()
 
-    // The arrow marking, pointing up and right.
-    context.translateBy(x: 390, y: 390)
-    context.rotate(by: .pi / 4)
-    context.setFillColor(CGColor(srgbRed: 1, green: 0.80, blue: 0.16, alpha: 1))
-    context.addLines(between: [CGPoint(x: 0, y: -34), CGPoint(x: 190, y: -34), CGPoint(x: 190, y: -112),
-                               CGPoint(x: 370, y: 0),
-                               CGPoint(x: 190, y: 112), CGPoint(x: 190, y: 34), CGPoint(x: 0, y: 34)])
-    context.fillPath()
+    // The pointer lies on the diagonal, with its right and bottom edges level with the corners' outer edges.
+    context.translateBy(x: 466, y: 558)
+    context.rotate(by: -.pi / 4)
+    context.setLineWidth(24) // rounds the pointer's corners
+    context.addLines(between: [CGPoint(x: 0, y: 0), CGPoint(x: 307, y: 126), CGPoint(x: 242, y: 35),
+                               CGPoint(x: 365, y: 35), CGPoint(x: 365, y: -35), CGPoint(x: 242, y: -35),
+                               CGPoint(x: 307, y: -126)])
+    context.closePath()
+    context.drawPath(using: .fillStroke)
     return bitmap.representation(using: .png, properties: [:])!
 }
 
