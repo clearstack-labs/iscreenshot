@@ -22,14 +22,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        let area = menu.addItem(withTitle: "Capture Area or Window", action: #selector(captureArea), keyEquivalent: "c")
-        area.keyEquivalentModifierMask = [.control, .shift]
-        menu.addItem(withTitle: "Capture Full Screen", action: #selector(captureFullScreen), keyEquivalent: "")
-        menu.addItem(withTitle: "Open Image…", action: #selector(openDocument(_:)), keyEquivalent: "")
+        func add(_ title: String, _ symbol: String, _ action: Selector, key: String = "",
+                 modifiers: NSEvent.ModifierFlags = .command) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
+        menu.addItem(.sectionHeader(title: "Capture"))
+        add("Area or Window", "rectangle.dashed", #selector(captureArea), key: "c", modifiers: [.control, .shift])
+        add("Full Screen", "display", #selector(captureFullScreen))
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        add("Open Image…", "photo", #selector(openDocument(_:)))
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit iScreenshot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        add("Launch at Login", "arrow.up.forward.app", #selector(toggleLaunchAtLogin))
+        add("Quit iScreenshot", "power", #selector(NSApplication.terminate(_:)), key: "q")
         return menu
     }
 
