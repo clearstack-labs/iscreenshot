@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and signs build/iScreenshot.app.
+# Builds and signs iScreenshot.app, installs it in /Applications and relaunches it.
 # A stable signing identity keeps the Screen Recording permission across rebuilds.
 set -eu
 cd "$(dirname "$0")"
@@ -27,4 +27,22 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 codesign --force --options runtime --sign "Apple Development" "$app"
 codesign --verify --strict "$app"
-echo "Built $PWD/$app"
+
+# Ask the running copy to quit normally, so it can still warn about unsaved screenshots.
+osascript -l JavaScript -e 'ObjC.import("AppKit")
+$.NSRunningApplication.runningApplicationsWithBundleIdentifier("local.iscreenshot").js.forEach(a => a.terminate)' >/dev/null
+tries=0
+while pgrep -xq iScreenshot; do
+    tries=$((tries + 1))
+    if [ $tries -gt 60 ]; then
+        echo "iScreenshot is still open, so nothing was installed. Quit it and run ./build.sh again." >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+
+installed=/Applications/iScreenshot.app
+rm -rf "$installed"
+ditto "$app" "$installed"
+open "$installed"
+echo "Installed and launched $installed"
