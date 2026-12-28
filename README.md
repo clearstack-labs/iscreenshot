@@ -52,3 +52,7 @@ Open a pull request: fork the repo, make your change on a branch, and run `swift
 | `MarkupEditor.swift` | Markup changes, selection, undo and redo |
 | `Screenshot.swift` | Markings, and the one renderer for screen and export |
 | `Style.swift` | Color, thickness and shadow |
+
+## License
+
+[MIT](LICENSE)
