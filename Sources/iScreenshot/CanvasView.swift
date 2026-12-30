@@ -10,7 +10,7 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     var onStyleChange: () -> Void = {}
 
     var tool = Tool.arrow {
-        didSet { commitText(); model.selected = nil; window?.invalidateCursorRects(for: self) }
+        didSet { commitText(); clipsToBounds = tool != .crop; model.selected = nil; window?.invalidateCursorRects(for: self) }
     }
 
     private var model: MarkupEditor {
@@ -33,8 +33,16 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         case move(last: CGPoint)
         case resize(handle: Int)
         case crop(CGPoint, CGPoint)
+        case cropEdge(CropEdge, from: CGPoint, to: CGPoint)
     }
     private var drag: Drag?
+
+    /// A corner or side of the crop. `x` and `y` run from 0 (left, top) to 1; 0.5 is the middle of a side.
+    private typealias CropEdge = (x: CGFloat, y: CGFloat, position: NSCursor.FrameResizePosition)
+    private static let cropEdges: [CropEdge] = [
+        (0, 0, .topLeft), (1, 0, .topRight), (0, 1, .bottomLeft), (1, 1, .bottomRight),
+        (0.5, 0, .top), (0.5, 1, .bottom), (0, 0.5, .left), (1, 0.5, .right),
+    ]
 
     /// The open text box, and the marking it will become. `index` is nil for a new one.
     private var textEdit: (view: NSTextView, index: Int?, marking: Annotation)?
@@ -64,6 +72,15 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     override var acceptsFirstResponder: Bool { true }
 
     override func resetCursorRects() {
+        if tool == .crop {
+            let inside = markup.crop.insetBy(dx: pixels(8), dy: pixels(8)).intersection(visibleRect)
+            if !inside.isEmpty { addCursorRect(inside, cursor: .crosshair) }
+            for edge in Self.cropEdges {
+                let area = grabArea(edge).intersection(visibleRect)
+                if !area.isEmpty { addCursorRect(area, cursor: .frameResize(position: edge.position, directions: .all)) }
+            }
+            return
+        }
         addCursorRect(visibleRect, cursor: tool == .select ? .arrow : tool == .text ? .iBeam : .crosshair)
     }
 
@@ -76,7 +93,13 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        // While an edge is dragged, the cropped-away parts show too, so they can be brought back.
+        var shown = markup.crop
+        if case .cropEdge = drag { shown = screenshot.fullRect }
+        context.saveGState()
+        context.clip(to: shown)
         screenshot.draw(markup, hiding: textEdit?.index, in: context)
+        context.restoreGState()
         if textEdit == nil, let item = model.selectedMarking {
             NSColor.controlAccentColor.set()
             if item.handles.isEmpty {
@@ -84,26 +107,71 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
                 outline.lineWidth = pixels(1.5)
                 outline.stroke()
             }
-            for handle in item.handles {
-                let dot = NSBezierPath(ovalIn: CGRect(origin: handle, size: .zero).insetBy(dx: -pixels(5), dy: -pixels(5)))
-                NSColor.white.setFill()
-                dot.fill()
-                dot.lineWidth = pixels(1.5)
-                dot.stroke()
-            }
+            item.handles.forEach(drawHandle)
         }
-        if case .crop(let a, let b) = drag {
-            let shade = NSBezierPath(rect: bounds)
-            shade.append(NSBezierPath(rect: cropRect(a, b)))
+        if let draggedCrop {
+            let shade = NSBezierPath(rect: shown)
+            shade.append(NSBezierPath(rect: draggedCrop))
             shade.windingRule = .evenOdd
             NSColor.black.withAlphaComponent(0.5).setFill()
             shade.fill()
         }
+        if tool == .crop {
+            let crop = draggedCrop ?? markup.crop
+            NSColor.controlAccentColor.setStroke()
+            for edge in Self.cropEdges {
+                drawHandle(at: CGPoint(x: crop.minX + edge.x * crop.width, y: crop.minY + edge.y * crop.height))
+            }
+        }
     }
 
-    private func cropRect(_ a: CGPoint, _ b: CGPoint) -> CGRect {
-        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-            .integral.intersection(markup.crop)
+    private func drawHandle(at point: CGPoint) {
+        let dot = NSBezierPath(ovalIn: CGRect(origin: point, size: .zero).insetBy(dx: -pixels(5), dy: -pixels(5)))
+        NSColor.white.setFill()
+        dot.fill()
+        dot.lineWidth = pixels(1.5)
+        dot.stroke()
+    }
+
+    // MARK: Crop
+
+    /// What the drag in progress would crop to.
+    private var draggedCrop: CGRect? {
+        let crop = markup.crop, full = screenshot.fullRect
+        func rect(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+            CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).integral
+        }
+        switch drag {
+        case .crop(let a, let b):
+            return rect(a, b).intersection(crop)
+        case .cropEdge(let edge, let from, let to):
+            var a = crop.origin, b = CGPoint(x: crop.maxX, y: crop.maxY)
+            if edge.x == 0 { a.x = min(max(a.x + to.x - from.x, full.minX), full.maxX) }
+            if edge.x == 1 { b.x = min(max(b.x + to.x - from.x, full.minX), full.maxX) }
+            if edge.y == 0 { a.y = min(max(a.y + to.y - from.y, full.minY), full.maxY) }
+            if edge.y == 1 { b.y = min(max(b.y + to.y - from.y, full.minY), full.maxY) }
+            return rect(a, b)
+        default:
+            return nil
+        }
+    }
+
+    /// Where a press takes hold of a corner or side: a band along the border, both inside and outside the image.
+    private func grabArea(_ edge: CropEdge) -> CGRect {
+        let crop = markup.crop, reach = pixels(8)
+        return CGRect(x: edge.x == 0.5 ? crop.minX : crop.minX + edge.x * crop.width,
+                      y: edge.y == 0.5 ? crop.minY : crop.minY + edge.y * crop.height,
+                      width: edge.x == 0.5 ? crop.width : 0, height: edge.y == 0.5 ? crop.height : 0)
+            .insetBy(dx: edge.x == 0.5 ? reach : -reach, dy: edge.y == 0.5 ? reach : -reach)
+    }
+
+    private func cropEdge(at point: CGPoint) -> CropEdge? {
+        tool == .crop ? Self.cropEdges.first { grabArea($0).contains(point) } : nil
+    }
+
+    /// Also takes presses just outside the image, on the outer half of a crop edge.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        cropEdge(at: convert(point, from: superview)) == nil ? super.hitTest(point) : self
     }
 
     // MARK: Mouse
@@ -118,7 +186,7 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         let point = convert(event.locationInWindow, from: nil)
 
         if tool == .crop {
-            drag = .crop(point, point)
+            drag = cropEdge(at: point).map { .cropEdge($0, from: point, to: point) } ?? .crop(point, point)
             return
         }
         if let handle = model.selectedMarking?.handles.firstIndex(where: {
@@ -169,6 +237,9 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         case .crop(let start, _):
             drag = .crop(start, point)
             needsDisplay = true
+        case .cropEdge(let edge, let from, _):
+            drag = .cropEdge(edge, from: from, to: point)
+            needsDisplay = true
         case nil:
             break
         }
@@ -186,12 +257,11 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let finished = drag
+        let finished = drag, crop = draggedCrop
         drag = nil
         switch finished {
-        case .crop(let a, let b):
-            let rect = cropRect(a, b)
-            if rect.width >= pixels(4), rect.height >= pixels(4) { model.change { $0.crop = rect } }
+        case .crop, .cropEdge:
+            if let crop, crop.width >= pixels(4), crop.height >= pixels(4) { model.change { $0.crop = crop } }
             needsDisplay = true
         case .resize:
             model.endDrag(minimumSize: pixels(4))

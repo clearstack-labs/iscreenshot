@@ -7,7 +7,7 @@ A small macOS menu bar app: take a screenshot, mark it up, copy or save it.
 ## Use
 
 1. Press **Ctrl+Shift+C** and select an area, or press Space to pick a window. Full-screen capture is in the menu bar icon's menu.
-2. The editor opens next to your mouse. Add arrows, rectangles, ellipses, text, highlights, numbered steps or blur, or crop the image.
+2. The editor opens next to your mouse. Add arrows, rectangles, ellipses, text, highlights, numbered steps or blur, or crop the image. With the crop tool, drag a corner or side to resize; dragging outward brings back what was cropped.
 3. Press **⌘C** to copy it or **⌘S** to save it as PNG or JPEG.
 
 You can also open an existing image and turn on Launch at Login from the menu bar icon.

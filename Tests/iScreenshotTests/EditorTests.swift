@@ -204,6 +204,27 @@ struct EditorTests {
         #expect(canvas.bounds == CGRect(x: 0, y: 0, width: 800, height: 600))
     }
 
+    @Test func draggingACropEdgeShrinksAndRestores() {
+        let full = CGRect(x: 0, y: 0, width: 800, height: 600)
+        drag(.crop, CGPoint(x: 800, y: 300), CGPoint(x: 600, y: 350)) // right side: height stays
+        #expect(canvas.markup.crop == CGRect(x: 0, y: 0, width: 600, height: 600))
+        drag(.crop, .zero, CGPoint(x: 100, y: 50))
+        #expect(canvas.markup.crop == CGRect(x: 100, y: 50, width: 500, height: 550))
+        drag(.crop, CGPoint(x: 100, y: 50), CGPoint(x: -900, y: -900)) // outward, past the image
+        #expect(canvas.markup.crop == CGRect(x: 0, y: 0, width: 600, height: 600))
+        click(.crop, CGPoint(x: 600, y: 300)) // changes nothing, so no undo step
+        canvas.undo(nil); canvas.undo(nil); canvas.undo(nil)
+        #expect(canvas.markup.crop == full)
+    }
+
+    @Test func cropEdgeCanBeGrabbedFromJustOutsideTheImage() {
+        drag(.crop, CGPoint(x: 100, y: 100), CGPoint(x: 500, y: 400))
+        let outside = canvas.convert(CGPoint(x: 97, y: 250), to: canvas.superview)
+        #expect(canvas.hitTest(outside) === canvas)
+        canvas.tool = .arrow
+        #expect(canvas.hitTest(outside) == nil)
+    }
+
     /// Set SNAPSHOT_DIR to look at the editor and its export without opening the app.
     @Test func editorDrawsEveryTool() throws {
         drag(.arrow, CGPoint(x: 700, y: 80), CGPoint(x: 520, y: 200))
