@@ -6,7 +6,7 @@
 #                      signed with Developer ID and notarized by Apple. Installs and publishes nothing.
 set -eu
 cd "$(dirname "$0")"
-version=1.0
+version=1.1.0
 identity="Apple Development"
 archs= timestamp=
 if [ "${1:-}" = release ]; then
