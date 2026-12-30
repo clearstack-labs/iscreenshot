@@ -14,6 +14,12 @@ You can also open an existing image and turn on Launch at Login from the menu ba
 
 ## Install
 
+Download the zip from the [latest release](https://github.com/clearstack-labs/iscreenshot/releases/latest), unzip it and move iScreenshot to your Applications folder. It needs macOS 15 or later and runs on Apple silicon and Intel Macs.
+
+On the first capture, macOS asks for Screen Recording permission. Turn on iScreenshot under **System Settings → Privacy & Security → Screen & System Audio Recording**, then quit and reopen the app.
+
+### Build it yourself
+
 You need macOS 15 or later, Xcode 16 or later, and an "Apple Development" signing certificate (Xcode → Settings → Accounts → Manage Certificates).
 
 ```sh
@@ -23,8 +29,6 @@ cd iscreenshot
 ```
 
 This runs the tests, then builds, signs, installs and opens `/Applications/iScreenshot.app`, replacing any copy already there.
-
-On the first capture, macOS asks for Screen Recording permission. Turn on iScreenshot under **System Settings → Privacy & Security → Screen & System Audio Recording**, then quit and reopen the app.
 
 ## Contribute
 
@@ -37,6 +41,12 @@ Open a pull request: fork the repo, make your change on a branch, and run `swift
 - Run `./build.sh`. It quits the running app and replaces the installed one. If a screenshot is unsaved, the app asks the user first, and the script gives up after about 30 seconds.
 - If signing fails, check `security find-identity -v -p codesigning` for an "Apple Development" identity. Do not switch to ad-hoc signing: a stable identity keeps the Screen Recording permission across rebuilds.
 - Only the user can create the certificate and grant Screen Recording permission. Ask them to.
+
+### Releasing (maintainer only)
+
+1. Raise `version` in `build.sh`.
+2. Run `./build.sh release`. It needs Clearstack Labs' Developer ID Application certificate and a `notarytool` keychain profile named `iscreenshot`. Never sign with another company's certificate.
+3. Publish `build/iScreenshot-<version>.zip` as a GitHub release, only when the user asks.
 
 ### Contributing
 
